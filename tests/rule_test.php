@@ -90,20 +90,15 @@ class rule_test extends advanced_testcase
     }
 
     /**
-     * Create a course and a quiz with the given time window settings, using the same form
-     * field names add_settings_form_fields() defines, so save_settings() (triggered by the
-     * quiz generator via quiz_after_add_or_update()) persists them the same way the real
-     * settings form submission would.
-     * @return array [$quizobj, $quiz]
+     * Build the same form field names add_settings_form_fields() defines (timewindowenabled,
+     * timewindowstarthour, etc.), the shape save_settings() expects on the $quiz object it is
+     * given - whether that object comes from a real settings form submission, or (in these
+     * tests) from re-populating a $quiz object by hand.
+     * @return array field name => value.
      */
-    private function create_test_quiz($course, $enabled, $starttime, $endtime, $days)
+    private function timewindow_fields($enabled, $starttime, $endtime, $days)
     {
-        $generator = $this->getDataGenerator();
-        $quizgenerator = $generator->get_plugin_generator('mod_quiz');
-
-        $options = [
-            'course' => $course->id,
-            'name' => 'Time window quiz',
+        $fields = [
             'timewindowenabled' => $enabled,
             'timewindowstarthour' => intdiv($starttime, 60),
             'timewindowstartminute' => $starttime % 60,
@@ -111,8 +106,25 @@ class rule_test extends advanced_testcase
             'timewindowendminute' => $endtime % 60,
         ];
         foreach ([1, 2, 4, 8, 16, 32, 64] as $bit) {
-            $options['timewindowday' . $bit] = ($days & $bit) ? 1 : 0;
+            $fields['timewindowday' . $bit] = ($days & $bit) ? 1 : 0;
         }
+
+        return $fields;
+    }
+
+    /**
+     * Create a course and a quiz with the given time window settings.
+     * @return array [$quizobj, $quiz]
+     */
+    private function create_test_quiz($course, $enabled, $starttime, $endtime, $days)
+    {
+        $generator = $this->getDataGenerator();
+        $quizgenerator = $generator->get_plugin_generator('mod_quiz');
+
+        $options = array_merge(
+            ['course' => $course->id, 'name' => 'Time window quiz'],
+            $this->timewindow_fields($enabled, $starttime, $endtime, $days)
+        );
 
         $quiz = $quizgenerator->create_instance($options);
         $quizobj = \quizaccess_timewindow_test_quiz::create($quiz->id);
@@ -134,6 +146,7 @@ class rule_test extends advanced_testcase
     public function test_make_reads_settings_from_db()
     {
         $this->resetAfterTest();
+        $this->setTimezone('UTC');
 
         $course = $this->getDataGenerator()->create_course();
         [$quizobj] = $this->create_test_quiz($course, 1, 840, 960, self::ALLDAYS); // 14:00-16:00.
@@ -309,7 +322,13 @@ class rule_test extends advanced_testcase
         $this->assertEquals(960, $record->endtime);
         $this->assertEquals(self::ALLDAYS, $record->days);
 
-        // Re-saving while already enabled must not insert a duplicate row.
+        // Re-saving while already enabled must not insert a duplicate row. $quiz, as returned
+        // by create_instance(), only carries real quiz-table columns - not our custom fields,
+        // which live in a separate table - so re-populate them by hand first, the same way a
+        // real settings form submission would.
+        foreach ($this->timewindow_fields(1, 840, 960, self::ALLDAYS) as $name => $value) {
+            $quiz->$name = $value;
+        }
         quizaccess_timewindow::save_settings($quiz);
         $this->assertEquals(1, $DB->count_records('quizaccess_timewindow', ['quizid' => $quiz->id]));
 
